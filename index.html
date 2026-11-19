@@ -1,0 +1,386 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<style>body{margin:0}[hidden]{display:none!important}</style></head><body>
+<title>Hayu Autocue</title>
+<style>
+  /* Single dark look on purpose: a prompter screen is always white-on-black. */
+  :root { --size: 64px; --width: 78; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #000; color: #fff;
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; overflow: hidden; }
+
+  #stage { position: fixed; inset: 0; }
+  body.mirror #stage { transform: scaleX(-1); }
+  body.flipv #stage { transform: scaleY(-1); }
+  body.mirror.flipv #stage { transform: scale(-1, -1); }
+
+  #sc { position: absolute; inset: 0; overflow-y: scroll; scrollbar-width: none; }
+  #sc::-webkit-scrollbar { display: none; }
+  #script { position: relative; width: calc(var(--width) * 1vw); margin: 0 auto;
+    padding: 30vh 0 80vh; font-size: var(--size); line-height: 1.3; outline: none; }
+  #script p { margin: 0 0 .75em; }
+  #script p.read { font-weight: 600; color: #fff; }
+  #script p.read b, #script p.read strong { text-decoration: underline; text-underline-offset: .12em; }
+  #script p.adlib { color: #ffc857; font-style: italic; font-weight: 400; font-size: .8em; }
+  #script p.note { color: #6fd3ff; font-weight: 400; font-size: .6em; }
+  #script h2 { font-size: .45em; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+    color: #7cfc9a; border-top: 2px solid #333; padding-top: .9em; margin: 2.4em 0 1.1em; }
+  #script h2:first-child { margin-top: 0; }
+
+  #marker { position: absolute; left: 0; right: 0; top: 30vh; height: calc(var(--size) * 1.3);
+    pointer-events: none; border-left: 10px solid #e63946; background: rgba(255,255,255,.05); }
+
+  .bar { position: fixed; left: 0; right: 0; z-index: 10; display: flex; align-items: center; gap: 8px;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px)); background: rgba(22,22,24,.94); border: 0 solid #333; font-size: 14px;
+    transition: opacity .25s; flex-wrap: wrap; }
+  #nav { top: 0; border-bottom-width: 1px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+  #ctl, #editbar { bottom: 0; border-top-width: 1px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  body.playing.idle .bar { opacity: 0; pointer-events: none; }
+  body.playing.idle { cursor: none; }
+  body.editing #ctl, body:not(.editing) #editbar { display: none; }
+
+  button { font: inherit; color: #eee; background: #2c2c30; border: 1px solid #444; border-radius: 6px;
+    padding: 7px 11px; cursor: pointer; white-space: nowrap; }
+  button:hover { background: #3a3a40; }
+  button.on { background: #1f6f43; border-color: #2c9c5f; }
+  button.primary { background: #c1272d; border-color: #e63946; font-weight: 700; min-width: 92px; }
+  button.primary:hover { background: #d6333a; }
+  .grp { display: flex; align-items: center; gap: 4px; }
+  .grp span { color: #aaa; min-width: 58px; text-align: center; font-variant-numeric: tabular-nums; }
+  .sp { flex: 1; }
+  #timer { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; min-width: 64px; text-align: center; }
+  #status { color: #9a9a9a; font-size: 12px; }
+  #status.warn { color: #ffc857; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  kbd { background: #333; border-radius: 3px; padding: 1px 5px; font: 12px ui-monospace, monospace; }
+
+  body.editing #stage { transform: none !important; }
+  body.editing #marker { display: none; }
+  body.editing #script { font-size: 30px; padding: 90px 0 160px; caret-color: #e63946; }
+  body.editing #script > * { border-radius: 4px; }
+  body.editing #script > *:hover { background: rgba(255,255,255,.05); }
+
+  #help { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.8); display: none;
+    align-items: center; justify-content: center; }
+  #help.show { display: flex; }
+  #help div { background: #1c1c1f; border: 1px solid #444; border-radius: 10px; padding: 22px 28px;
+    font-size: 15px; line-height: 2; max-width: 520px; }
+  #help h3 { margin: 0 0 6px; }
+</style>
+
+<div id="stage">
+  <div id="sc"><div id="script" spellcheck="true"></div></div>
+  <div id="marker"></div>
+</div>
+
+<div class="bar" id="nav"></div>
+
+<div class="bar" id="ctl">
+  <button class="primary" id="play">▶ Start</button>
+  <button id="top" title="Back to the top (Home)">⏮ Top</button>
+  <div id="timer">0:00</div>
+  <div class="grp"><button id="slower">−</button><span id="speedLbl"></span><button id="faster">+</button></div>
+  <div class="grp"><button id="smaller">A−</button><span id="sizeLbl"></span><button id="bigger">A+</button></div>
+  <div class="grp"><button id="narrower">⇥⇤</button><span id="widthLbl"></span><button id="wider">⇤⇥</button></div>
+  <button id="mirror" title="Flip left-right for teleprompter glass (M)">Mirror</button>
+  <button id="flipv" title="Flip upside-down (V)">Flip ↕</button>
+  <span class="sp"></span>
+  <span id="status"></span>
+  <button id="edit" title="Edit the script (E)">✎ Edit</button>
+  <button id="full" title="Fullscreen (F)">⛶ Fullscreen</button>
+  <button id="helpBtn">?</button>
+</div>
+
+<div class="bar" id="editbar">
+  <b>Editing</b>
+  <span style="color:#aaa">Click in the text and type. Set the line type:</span>
+  <button data-kind="read"><span class="sw" style="background:#fff"></span>Read line</button>
+  <button data-kind="adlib"><span class="sw" style="background:#ffc857"></span>Ad-lib</button>
+  <button data-kind="note"><span class="sw" style="background:#6fd3ff"></span>Note</button>
+  <button data-kind="h2"><span class="sw" style="background:#7cfc9a"></span>Section heading</button>
+  <button id="boldBtn" title="Underline emphasis (Cmd+B)"><u>Emphasis</u></button>
+  <span class="sp"></span>
+  <span id="status2" style="color:#9a9a9a;font-size:12px"></span>
+  <button id="reset">Restore original</button>
+  <button class="primary" id="done">✓ Done</button>
+</div>
+
+<div id="help"><div>
+  <h3>Keyboard</h3>
+  <kbd>Space</kbd> start / pause &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> faster / slower<br>
+  <kbd>←</kbd> <kbd>→</kbd> nudge back / forward &nbsp; <kbd>Home</kbd> back to top<br>
+  <kbd>1</kbd>–<kbd>9</kbd> jump to a section &nbsp; <kbd>+</kbd> <kbd>−</kbd> text size<br>
+  <kbd>M</kbd> mirror &nbsp; <kbd>V</kbd> flip vertical &nbsp; <kbd>F</kbd> fullscreen<br>
+  <kbd>E</kbd> edit &nbsp; <kbd>Esc</kbd> finish editing<br>
+  <span style="color:#aaa">Mouse wheel / trackpad moves the script at any time. Edits save automatically.</span>
+</div></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const sc = $('sc'), script = $('script'), body = document.body;
+  const KINDS = ['read', 'adlib', 'note'];
+
+  // ---------- settings ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('tp.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('tp.' + k, JSON.stringify(v)); } catch {} }
+  };
+  let speed = store.get('speed', 12), size = store.get('size', 64), width = store.get('width', 78);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  function applySettings() {
+    document.documentElement.style.setProperty('--size', size + 'px');
+    document.documentElement.style.setProperty('--width', width);
+    $('speedLbl').textContent = 'Speed ' + speed;
+    $('sizeLbl').textContent = 'Size ' + size;
+    $('widthLbl').textContent = 'Width ' + width + '%';
+    $('mirror').classList.toggle('on', body.classList.contains('mirror'));
+    $('flipv').classList.toggle('on', body.classList.contains('flipv'));
+    store.set('speed', speed); store.set('size', size); store.set('width', width);
+    store.set('mirror', body.classList.contains('mirror')); store.set('flipv', body.classList.contains('flipv'));
+  }
+  // Keep the same line at the marker when the text reflows.
+  function reflow(fn) {
+    const max = sc.scrollHeight - sc.clientHeight, frac = max > 0 ? sc.scrollTop / max : 0;
+    fn(); applySettings();
+    const max2 = sc.scrollHeight - sc.clientHeight;
+    pos = sc.scrollTop = frac * max2; lastSet = sc.scrollTop;
+  }
+  const setSpeed = d => { speed = clamp(speed + d, 1, 60); applySettings(); };
+  const setSize = d => reflow(() => { size = clamp(size + d, 24, 160); });
+  const setWidth = d => reflow(() => { width = clamp(width + d, 30, 96); });
+  const toggle = cls => { body.classList.toggle(cls); applySettings(); };
+
+  // ---------- scrolling ----------
+  let wakeLock = null;
+  let playing = false, pos = 0, lastT = 0, lastSet = 0, elapsed = 0;
+  const pxPerSec = () => speed * size / 20;
+
+  function tick(t) {
+    if (!playing) return;
+    const dt = Math.min((t - lastT) / 1000, 0.1); lastT = t;
+    if (Math.abs(sc.scrollTop - lastSet) > 2) pos = sc.scrollTop;   // user moved it by hand
+    pos += pxPerSec() * dt; elapsed += dt;
+    const max = sc.scrollHeight - sc.clientHeight;
+    if (pos >= max) { pos = max; sc.scrollTop = pos; pause(); return; }
+    sc.scrollTop = pos; lastSet = sc.scrollTop;
+    showTimer();
+    requestAnimationFrame(tick);
+  }
+  function showTimer() {
+    const s = Math.floor(elapsed);
+    $('timer').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  function play() {
+    if (playing || body.classList.contains('editing')) return;
+    playing = true; pos = sc.scrollTop; lastSet = pos; lastT = performance.now();
+    body.classList.add('playing'); $('play').textContent = '❚❚ Pause'; wake();
+    try { navigator.wakeLock.request('screen').then(l => { wakeLock = l; }, () => {}); } catch {}
+    requestAnimationFrame(tick);
+  }
+  function pause() {
+    playing = false; body.classList.remove('playing', 'idle'); $('play').textContent = '▶ Start';
+    try { if (wakeLock) wakeLock.release(); } catch {} wakeLock = null;
+  }
+  function jumpTo(y) { pos = sc.scrollTop = Math.max(0, y); lastSet = sc.scrollTop; elapsed = 0; showTimer(); }
+  function nudge(lines) { pos = sc.scrollTop = sc.scrollTop + lines * size * 1.3; lastSet = sc.scrollTop; }
+
+  // ---------- sections ----------
+  function sections() { return [...script.querySelectorAll('h2')]; }
+  function buildNav() {
+    const nav = $('nav'); nav.textContent = '';
+    sections().forEach((h, i) => {
+      const b = document.createElement('button');
+      b.textContent = (i + 1) + '  ' + h.textContent.trim();
+      b.title = 'Jump to this section' + (i < 9 ? ' (press ' + (i + 1) + ')' : '');
+      b.onclick = () => goSection(i);
+      nav.appendChild(b);
+    });
+  }
+  function goSection(i) {
+    const h = sections()[i]; if (!h) return;
+    if (body.classList.contains('editing')) { h.scrollIntoView({ block: 'start' }); sc.scrollTop -= 70; return; }
+    // put the first line under the heading on the marker
+    jumpTo(h.offsetTop + h.offsetHeight + parseFloat(getComputedStyle(h).marginBottom) - sc.clientHeight * 0.30);
+  }
+
+  // ---------- load / save ----------
+  let saveTimer = null;
+  function setStatus(msg, warn) {
+    for (const el of [$('status'), $('status2')]) { el.textContent = msg; el.classList.toggle('warn', !!warn); }
+  }
+  function cleanHTML() {
+    const tmp = document.createElement('div'); tmp.innerHTML = script.innerHTML;
+    normalise(tmp); return tmp.innerHTML;
+  }
+  // Keep the document to: h2, p.read / p.adlib / p.note, with only <b>/<i>/<br> inside.
+  function normalise(root) {
+    for (const n of [...root.childNodes]) {
+      if (n.nodeType === 3) {
+        if (!n.textContent.trim()) { n.remove(); continue; }
+        const p = document.createElement('p'); p.className = 'read'; n.replaceWith(p); p.appendChild(n); continue;
+      }
+      if (n.nodeType !== 1) { n.remove(); continue; }
+      let el = n;
+      if (el.tagName !== 'P' && el.tagName !== 'H2') {
+        const p = document.createElement('p'); p.className = 'read';
+        while (el.firstChild) p.appendChild(el.firstChild);
+        el.replaceWith(p); el = p;
+      }
+      if (el.tagName === 'P') { const k = KINDS.find(c => el.classList.contains(c)) || 'read'; el.className = k; }
+      else el.removeAttribute('class');
+      el.removeAttribute('style');
+      for (const c of [...el.querySelectorAll('*')]) {
+        const t = c.tagName;
+        if (t === 'STRONG' || t === 'B' || t === 'I' || t === 'EM' || t === 'BR') {
+          [...c.attributes].forEach(a => c.removeAttribute(a.name));
+        } else { c.replaceWith(...c.childNodes); }
+      }
+      if (!el.textContent.trim() && root !== script) el.remove();
+    }
+  }
+  // Two homes for the script: the local server (saves to a file), or - on the
+  // shared link, where there is no server - this browser's own storage.
+  let serverMode = false, original = '', baseId = '';
+  const hash = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return String(h); };
+  const now = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  async function save() {
+    clearTimeout(saveTimer); saveTimer = null;
+    const html = cleanHTML();
+    if (!serverMode) { store.set('doc', { base: baseId, html }); setStatus('Saved in this browser ' + now()); return; }
+    try {
+      const r = await fetch('api/script', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+      if (!r.ok) throw 0;
+      setStatus('Saved ' + now());
+    } catch { setStatus('Could not save - is the teleprompter still running?', true); }
+  }
+  function queueSave() { setStatus('Saving…'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); }
+
+  async function load() {
+    let html = null;
+    try { const r = await fetch('api/script'); if (r.ok) { html = (await r.json()).html; serverMode = true; } } catch {}
+    if (html === null) {
+      try { const r = await fetch('original.html'); if (r.ok) original = await r.text(); } catch {}
+      baseId = hash(original);
+      const mine = store.get('doc', null);   // this viewer's edits, only if made on this version of the script
+      html = mine && mine.base === baseId ? mine.html : original;
+      if (!html) setStatus('Could not load the script - try reloading', true);
+    }
+    script.innerHTML = html; normalise(script); buildNav();
+    sc.scrollTop = 0; pos = 0;
+  }
+
+  // ---------- editing ----------
+  function startEdit() {
+    pause(); body.classList.add('editing'); script.contentEditable = 'true';
+    document.execCommand('defaultParagraphSeparator', false, 'p');
+    $('edit').classList.add('on'); script.focus();
+  }
+  function endEdit() {
+    if (!body.classList.contains('editing')) return;
+    body.classList.remove('editing'); script.contentEditable = 'false';
+    $('edit').classList.remove('on');
+    normalise(script); buildNav(); clearTimeout(saveTimer); save();
+    pos = sc.scrollTop; lastSet = pos;
+  }
+  function setBlock(kind) {
+    const sel = getSelection(); if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (!script.contains(range.commonAncestorContainer)) return;
+    const saved = [sel.anchorNode, sel.anchorOffset, sel.focusNode, sel.focusOffset];
+    const blocks = [...script.children].filter(b => range.intersectsNode(b));
+    let first = null;
+    for (const b of blocks) {
+      const el = document.createElement(kind === 'h2' ? 'h2' : 'p');
+      if (kind !== 'h2') el.className = kind;
+      while (b.firstChild) el.appendChild(b.firstChild);
+      b.replaceWith(el); first = first || el;
+    }
+    try { sel.setBaseAndExtent(...saved); } catch { if (first) sel.selectAllChildren(first); }
+    buildNav(); queueSave();
+  }
+  script.addEventListener('input', () => { buildNav(); queueSave(); });
+  script.addEventListener('paste', e => {
+    e.preventDefault();
+    document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
+  });
+  document.querySelectorAll('#editbar button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+  document.querySelectorAll('#editbar [data-kind]').forEach(b => b.onclick = () => setBlock(b.dataset.kind));
+  $('boldBtn').onclick = () => { document.execCommand('bold'); queueSave(); };
+  $('done').onclick = endEdit;
+  let resetArmed = null;
+  $('reset').onclick = async () => {
+    const btn = $('reset');
+    if (!resetArmed) {
+      btn.textContent = 'Discard all edits? Click again';
+      resetArmed = setTimeout(() => { resetArmed = null; btn.textContent = 'Restore original'; }, 4000);
+      return;
+    }
+    clearTimeout(resetArmed); resetArmed = null; btn.textContent = 'Restore original';
+    clearTimeout(saveTimer); saveTimer = null;
+    try {
+      if (serverMode) {
+        const r = await fetch('api/reset', { method: 'POST' }); if (!r.ok) throw 0;
+        script.innerHTML = (await r.json()).html;
+      } else { script.innerHTML = original; store.set('doc', null); }
+      normalise(script); buildNav(); setStatus('Original restored');
+    } catch { setStatus('Could not reach the teleprompter server', true); }
+  };
+
+  // ---------- controls ----------
+  $('play').onclick = () => playing ? pause() : play();
+  $('top').onclick = () => jumpTo(0);
+  $('slower').onclick = () => setSpeed(-1); $('faster').onclick = () => setSpeed(1);
+  $('smaller').onclick = () => setSize(-4); $('bigger').onclick = () => setSize(4);
+  $('narrower').onclick = () => setWidth(-4); $('wider').onclick = () => setWidth(4);
+  $('mirror').onclick = () => toggle('mirror'); $('flipv').onclick = () => toggle('flipv');
+  $('edit').onclick = startEdit;
+  const fullscreen = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+  $('full').onclick = fullscreen;
+  $('helpBtn').onclick = () => $('help').classList.add('show');
+  $('help').onclick = () => $('help').classList.remove('show');
+  document.querySelectorAll('#ctl button, #nav').forEach(b => b.addEventListener('mouseup', () => document.activeElement.blur()));
+
+  let idleTimer = null;
+  function wake() {
+    body.classList.remove('idle'); clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (playing) body.classList.add('idle'); }, 2500);
+  }
+  addEventListener('mousemove', wake); addEventListener('touchstart', wake, { passive: true });
+
+  addEventListener('keydown', e => {
+    if (body.classList.contains('editing')) { if (e.key === 'Escape') { e.preventDefault(); endEdit(); } return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    const act = {
+      ' ': () => playing ? pause() : play(),
+      'ArrowUp': () => setSpeed(1), 'ArrowDown': () => setSpeed(-1),
+      'ArrowLeft': () => nudge(-2), 'ArrowRight': () => nudge(2),
+      'PageUp': () => nudge(-6), 'PageDown': () => nudge(6),
+      'Home': () => jumpTo(0),
+      '+': () => setSize(4), '=': () => setSize(4), '-': () => setSize(-4), '_': () => setSize(-4),
+      'm': () => toggle('mirror'), 'v': () => toggle('flipv'), 'f': fullscreen, 'e': startEdit,
+      '?': () => $('help').classList.toggle('show'), 'Escape': () => $('help').classList.remove('show')
+    }[k.length === 1 ? k.toLowerCase() : k];
+    if (act) { e.preventDefault(); act(); wake(); }
+    else if (/^[1-9]$/.test(k)) { e.preventDefault(); goSection(+k - 1); wake(); }
+  });
+
+  // Save anything pending if the tab is closed mid-edit.
+  addEventListener('pagehide', () => {
+    if (!saveTimer) return;
+    const html = cleanHTML();
+    if (!serverMode) { store.set('doc', { base: baseId, html }); return; }
+    try { fetch('api/script', { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) }); } catch {}
+  });
+
+  if (store.get('mirror', false)) body.classList.add('mirror');
+  if (store.get('flipv', false)) body.classList.add('flipv');
+  applySettings();
+  load();
+})();
+</script>
+</body></html>
